@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Melon Drop</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Fredoka+One&family=Nunito:wght@700;900&display=swap');
+  *{margin:0;padding:0;box-sizing:border-box;}
+  body{
+    background:#e8e0d4;
+    background-image: radial-gradient(ellipse at 40% 30%, #f0ebe3 0%, transparent 60%);
+    display:flex; align-items:center; justify-content:center;
+    min-height:100vh; font-family:'Fredoka One',cursive; user-select:none;
+  }
+  #wrap{ display:flex; gap:14px; align-items:flex-start; }
+
+  .sidebar{ display:flex; flex-direction:column; gap:10px; width:116px; }
+
+  .panel{
+    background:#fff; border-radius:14px; padding:10px 12px;
+    border:2px solid #ddd;
+    box-shadow:0 3px 0 #ccc, 0 4px 12px rgba(0,0,0,0.06);
+    text-align:center;
+  }
+  .lbl{ font-size:9px; letter-spacing:2.5px; text-transform:uppercase; color:#aaa; font-family:'Nunito',sans-serif; font-weight:900; margin-bottom:3px; }
+  .val{ font-size:30px; color:#333; line-height:1; }
+
+  .guide-panel{
+    background:#fff; border-radius:14px; border:2px solid #ddd;
+    box-shadow:0 3px 0 #ccc, 0 4px 12px rgba(0,0,0,0.06);
+    padding:10px 8px;
+  }
+  .guide-title{ font-size:9px; letter-spacing:2px; text-transform:uppercase; color:#aaa; font-family:'Nunito',sans-serif; font-weight:900; margin-bottom:7px; text-align:center; }
+  .guide-row{ display:flex; align-items:center; gap:6px; padding:2px 2px; }
+  .guide-name{ font-size:9px; color:#999; font-family:'Nunito',sans-serif; }
+
+  #container{ position:relative; flex-shrink:0; }
+  #gc{ display:block; cursor:none; border-radius:6px; background:#f7f3ee; }
+
+  .overlay{
+    position:absolute; top:0;left:0;right:0;bottom:0;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    background:rgba(247,243,238,0.9); backdrop-filter:blur(6px); border-radius:6px;
+  }
+  .overlay h1{ font-size:42px; color:#333; margin-bottom:4px; }
+  .overlay h2{ font-size:36px; color:#333; margin-bottom:4px; }
+  .overlay .sub{ font-family:'Nunito',sans-serif; color:#aaa; font-size:13px; margin-bottom:22px; }
+  .overlay .fs{ font-size:52px; color:#444; margin-bottom:20px; }
+  .btn{
+    background:#5c9e5c; color:#fff; border:none;
+    padding:12px 36px; border-radius:50px;
+    font-family:'Fredoka One',cursive; font-size:21px; cursor:pointer;
+    box-shadow:0 4px 0 #3d7a3d, 0 6px 18px rgba(60,140,60,0.3);
+    transition:transform .1s, box-shadow .1s;
+  }
+  .btn:hover{ transform:translateY(-2px); }
+  .btn:active{ transform:translateY(3px); box-shadow:0 1px 0 #3d7a3d; }
+
+  #flash{
+    position:absolute; pointer-events:none; font-size:18px; color:#e05030;
+    text-shadow:0 1px 4px rgba(0,0,0,0.15); opacity:0; transition:opacity .12s;
+    font-family:'Fredoka One',cursive;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+
+  <div class="sidebar">
+    <div class="panel"><div class="lbl">Score</div><div class="val" id="sv">0</div></div>
+    <div class="panel"><div class="lbl">Best</div><div class="val" id="bv" style="font-size:20px;padding-top:4px">0</div></div>
+    <div class="panel" style="padding:10px 8px">
+      <div class="lbl">Nächste</div>
+      <canvas id="nc" width="92" height="92"></canvas>
+    </div>
+  </div>
+
+  <div id="container">
+    <canvas id="gc"></canvas>
+    <div id="flash"></div>
+    <div class="overlay" id="sov">
+      <h1>🍉 Melon Drop</h1>
+      <p class="sub">Gleiche Früchte verbinden sich!</p>
+      <button class="btn" onclick="startGame()">Spielen!</button>
+    </div>
+    <div class="overlay" id="gov" style="display:none">
+      <h2>Game Over!</h2>
+      <p class="sub">Dein Ergebnis</p>
+      <div class="fs" id="fsc">0</div>
+      <button class="btn" onclick="startGame()">Nochmal!</button>
+    </div>
+  </div>
+
+  <div class="sidebar">
+    <div class="guide-panel">
+      <div class="guide-title">Merge Guide</div>
+      <div id="gl"></div>
+    </div>
+  </div>
+
+</div>
+<script>
+// ═══════════════════════════════════════════════
+//  FRUIT DEFINITIONS
+// ═══════════════════════════════════════════════
+const FRUITS = [
+  { name:'Kirsche',      r:14,  pts:1,   draw:drawCherry       },
+  { name:'Erdbeere',     r:20,  pts:3,   draw:drawStrawberry   },
+  { name:'Traube',       r:26,  pts:6,   draw:drawGrape        },
+  { name:'Mandarine',    r:33,  pts:10,  draw:drawMandarin     },
+  { name:'Tomate',       r:40,  pts:15,  draw:drawTomato       },
+  { name:'Apfel',        r:48,  pts:21,  draw:drawApple        },
+  { name:'Birne',        r:56,  pts:28,  draw:drawPear         },
+  { name:'Pfirsich',     r:63,  pts:36,  draw:drawPeach        },
+  { name:'Ananas',       r:73,  pts:45,  draw:drawPineapple    },
+  { name:'Melone',       r:83,  pts:55,  draw:drawMelon        },
+  { name:'Wassermelone', r:95,  pts:66,  draw:drawWatermelon   },
+];
+
+// ═══════════════════════════════════════════════
+//  FRUIT DRAW FUNCTIONS  (ctx translated to center)
+// ═══════════════════════════════════════════════
+const LW = 2.8; // outline width base
+
+function outline(c,lw){ c.strokeStyle='#222'; c.lineWidth=lw; c.stroke(); }
+
+function eyes(c, r, yOff=0) {
+  const ey = r*0.05 + yOff, ex = r*0.22, er = r*0.09;
+  c.fillStyle='#222';
+  c.beginPath(); c.arc(-ex, ey, er, 0, Math.PI*2); c.fill();
+  c.beginPath(); c.arc( ex, ey, er, 0, Math.PI*2); c.fill();
+  // shine
+  c.fillStyle='rgba(255,255,255,0.8)';
+  c.beginPath(); c.arc(-ex+er*.35, ey-er*.35, er*.38, 0, Math.PI*2); c.fill();
+  c.beginPath(); c.arc( ex+er*.35, ey-er*.35, er*.38, 0, Math.PI*2); c.fill();
+}
+
+function smile(c, r, yOff=0) {
+  const sy=r*0.28+yOff, sw=r*0.26;
+  c.strokeStyle='#222'; c.lineWidth=LW*0.8; c.lineCap='round';
+  c.beginPath();
+  c.moveTo(-sw, sy); c.quadraticCurveTo(0, sy+r*0.18, sw, sy);
+  c.stroke();
+}
+
+function cheekBlush(c, r) {
+  const cx=r*.34, cy=r*.22;
+  c.save(); c.globalAlpha=0.22;
+  c.fillStyle='#ff6060';
+  c.beginPath(); c.ellipse(-cx,cy,r*.18,r*.1,0,0,Math.PI*2); c.fill();
+  c.beginPath(); c.ellipse( cx,cy,r*.18,r*.1,0,0,Math.PI*2); c.fill();
+  c.restore();
+}
+
+function shineCircle(c, r) {
+  c.save(); c.globalAlpha=0.22;
+  c.fillStyle='#fff';
+  c.beginPath(); c.ellipse(-r*.28, -r*.3, r*.25, r*.16, -0.5, 0, Math.PI*2); c.fill();
+  c.restore();
+}
+
+// 1 — Cherry
+function drawCherry(c, r) {
+  // Two cherries on stems
+  const off = r*0.4;
+  // stems
+  c.strokeStyle='#4a7c30'; c.lineWidth=LW*0.7; c.lineCap='round';
+  c.beginPath(); c.moveTo(-off,-r*.1); c.quadraticCurveTo(-off-r*.15,-r*.7,-r*.05,-r*.95); c.stroke();
+  c.beginPath(); c.moveTo(off,-r*.1); c.quadraticCurveTo(off+r*.1,-r*.65,-r*.05,-r*.95); c.stroke();
+  // leaf
+  c.fillStyle='#4a9e30';
+  c.beginPath(); c.ellipse(-r*.05,-r*.88, r*.22,r*.1, 0.4,0,Math.PI*2); c.fill();
+  outline(c,LW*0.5);
+  // left cherry
+  c.fillStyle='#e02030';
+  c.beginPath(); c.arc(-off, r*.1, r*.52, 0, Math.PI*2); c.fill(); outline(c,LW);
+  shineCircle(c,r*.52); c.translate(-off,r*.1); eyes(c,r*.52,-r*.05); smile(c,r*.52,-r*.05); cheekBlush(c,r*.52); c.translate(off,-r*.1);
+  // right cherry
+  c.fillStyle='#e02030';
+  c.beginPath(); c.arc(off, r*.1, r*.52, 0, Math.PI*2); c.fill(); outline(c,LW);
+  shineCircle(c,r*.52); c.translate(off,r*.1); eyes(c,r*.52,-r*.05); smile(c,r*.52,-r*.05); cheekBlush(c,r*.52); c.translate(-off,-r*.1);
+}
+
+// 2 — Strawberry
+function drawStrawberry(c, r) {
+  // body heart-ish shape
+  c.fillStyle='#f03050';
+  c.beginPath();
+  c.moveTo(0, r*.75);
+  c.bezierCurveTo(r*.8, r*.3, r*.95, -r*.35, r*.45,-r*.5);
+  c.bezierCurveTo(r*.15,-r*.65, 0,-r*.45, 0,-r*.35);
+  c.bezierCurveTo(0,-r*.45, -r*.15,-r*.65, -r*.45,-r*.5);
+  c.bezierCurveTo(-r*.95,-r*.35, -r*.8, r*.3, 0,r*.75);
+  c.fill(); outline(c,LW);
+  // seeds
+  c.fillStyle='#ffd060';
+  const seeds=[[-r*.2,-r*.05],[r*.22,-r*.1],[-.05,r*.2],[r*.15,r*.28],[-r*.2,r*.3],[r*.05,-.35],[-r*.08,-.38]];
+  seeds.forEach(([sx,sy])=>{
+    c.save(); c.translate(sx,sy); c.rotate(0.3);
+    c.beginPath(); c.ellipse(0,0,r*.04,r*.07,0,0,Math.PI*2); c.fill(); outline(c,LW*.4);
+    c.restore();
+  });
+  // leaves
+  c.fillStyle='#40b030';
+  [[-0.4,-0.7],[0,-0.85],[0.4,-0.7]].forEach(([lx,ly],i)=>{
+    c.save(); c.translate(lx*r, ly*r); c.rotate((i-1)*0.5);
+    c.beginPath(); c.ellipse(0,0, r*.16, r*.28, 0, 0, Math.PI*2); c.fill(); outline(c,LW*.5);
+    c.restore();
+  });
+  shineCircle(c,r);
+  eyes(c,r); smile(c,r); cheekBlush(c,r);
+}
+
+// 3 — Grape
+function drawGrape(c, r) {
+  // bunch of circles
+  const pos = [[0,-r*.46],[r*.32,-r*.2],[-r*.32,-r*.2],[r*.56,r*.1],[-r*.56,r*.1],[r*.32,r*.42],[-r*.32,r*.42],[0,r*.62]];
+  const gr = r*.32;
+  pos.forEach(([px,py])=>{
+    c.fillStyle='#8040c0';
+    c.beginPath(); c.arc(px,py,gr,0,Math.PI*2); c.fill(); outline(c,LW*.8);
+    c.save(); c.globalAlpha=0.2; c.fillStyle='#fff';
+    c.beginPath(); c.ellipse(px-gr*.28,py-gr*.3, gr*.25,gr*.15,-0.4,0,Math.PI*2); c.fill();
+    c.restore();
+  });
+  // stem
+  c.strokeStyle='#5a3020'; c.lineWidth=LW*.7; c.lineCap='round';
+  c.beginPath(); c.moveTo(0,-r*.75); c.quadraticCurveTo(r*.2,-r*.9,r*.3,-r*.82); c.stroke();
+  // leaf
+  c.fillStyle='#40a030';
+  c.beginPath(); c.ellipse(-r*.12,-r*.82,r*.22,r*.13,0.5,0,Math.PI*2); c.fill(); outline(c,LW*.5);
+  // face on center grape
+  eyes(c,gr*1.1,-r*.46-gr*.1); smile(c,gr*1.1,-r*.46+gr*.05);
+}
+
+// 4 — Mandarin
+function drawMandarin(c, r) {
+  c.fillStyle='#f07020';
+  c.beginPath(); c.arc(0,0,r,0,Math.PI*2); c.fill(); outline(c,LW);
+  // segments hint
+  c.save(); c.globalAlpha=0.12; c.strokeStyle='#fff'; c.lineWidth=1.5;
+  for(let i=0;i<6;i++){ c.save(); c.rotate(i*Math.PI/3); c.beginPath(); c.moveTo(0,0); c.lineTo(0,-r); c.stroke(); c.restore(); }
+  c.restore();
+  // leaves
+  c.fillStyle='#40a030';
+  c.beginPath(); c.ellipse(-r*.1,-r*.88,r*.18,r*.3,-.3,0,Math.PI*2); c.fill(); outline(c,LW*.6);
+  c.beginPath(); c.ellipse(r*.12,-r*.85,r*.12,r*.22,.3,0,Math.PI*2); c.fill(); outline(c,LW*.6);
+  shineCircle(c,r); eyes(c,r); smile(c,r); cheekBlush(c,r);
+}
+
+// 5 — Tomato
+function drawTomato(c, r) {
+  c.fillStyle='#e03020';
+  c.beginPath(); c.arc(0,0,r,0,Math.PI*2); c.fill(); outline(c,LW);
+  // top leaves
+  c.fillStyle='#38a028';
+  [[-0.5,-1.0],[0,-1.05],[0.5,-1.0]].forEach(([lx,ly],i)=>{
+    c.save(); c.translate(lx*r*0.5, ly*r*0.72); c.rotate((i-1)*0.55);
+    c.beginPath(); c.ellipse(0,0,r*.12,r*.28,0,0,Math.PI*2); c.fill(); outline(c,LW*.5);
+    c.restore();
+  });
+  // nub
+  c.fillStyle='#38a028';
+  c.beginPath(); c.arc(0,-r*.75, r*.1,0,Math.PI*2); c.fill();
+  shineCircle(c,r); eyes(c,r); smile(c,r); cheekBlush(c,r);
+}
+
+// 6 — Apple
+function drawApple(c, r) {
+  c.fillStyle='#d02828';
+  // apple silhouette
+  c.beginPath();
+  c.moveTo(0, r*.85);
+  c.bezierCurveTo( r*.9, r*.5,  r*.95, -r*.3,  r*.5, -r*.55);
+  c.bezierCurveTo( r*.2, -r*.7,  r*.05,-r*.55,  0,   -r*.4);
+  c.bezierCurveTo(-r*.05,-r*.55, -r*.2, -r*.7, -r*.5, -r*.55);
+  c.bezierCurveTo(-r*.95,-r*.3, -r*.9,  r*.5,  0,    r*.85);
+  c.fill(); outline(c,LW);
+  // stem
+  c.strokeStyle='#5a3010'; c.lineWidth=LW*.9; c.lineCap='round';
+  c.beginPath(); c.moveTo(0,-r*.55); c.quadraticCurveTo(r*.1,-r*.9, r*.05,-r*.9); c.stroke();
+  // leaf
+  c.fillStyle='#38a028';
+  c.beginPath(); c.ellipse(r*.18,-r*.75, r*.22,r*.12, 0.5,0,Math.PI*2); c.fill(); outline(c,LW*.6);
+  shineCircle(c,r); eyes(c,r); smile(c,r); cheekBlush(c,r);
+}
+
+// 7 — Pear
+function drawPear(c, r) {
+  c.fillStyle='#a8c830';
+  // pear shape
+  c.beginPath();
+  c.moveTo(0, r);
+  c.bezierCurveTo( r*.7,  r*.7,  r*.75, r*.1,  r*.45,-r*.2);
+  c.bezierCurveTo( r*.8, -r*.45,  r*.4, -r*.85,  r*.15,-r*.75);
+  c.bezierCurveTo( r*.05,-r*.6,  0,    -r*.5,   0,    -r*.4);
+  c.bezierCurveTo(-r*.0, -r*.5, -r*.05,-r*.6,  -r*.15,-r*.75);
+  c.bezierCurveTo(-r*.4, -r*.85, -r*.8,-r*.45, -r*.45,-r*.2);
+  c.bezierCurveTo(-r*.75, r*.1,  -r*.7,  r*.7,  0, r);
+  c.fill(); outline(c,LW);
+  // stem
+  c.strokeStyle='#5a3010'; c.lineWidth=LW*.9; c.lineCap='round';
+  c.beginPath(); c.moveTo(0,-r*.55); c.lineTo(r*.05,-r*.9); c.stroke();
+  // leaf
+  c.fillStyle='#38a028';
+  c.beginPath(); c.ellipse(r*.22,-r*.78, r*.22,r*.11, 0.5,0,Math.PI*2); c.fill(); outline(c,LW*.55);
+  shineCircle(c,r); eyes(c,r,.12); smile(c,r,.12); cheekBlush(c,r);
+}
+
+// 8 — Peach
+function drawPeach(c, r) {
+  c.fillStyle='#f0905a';
+  c.beginPath();
+  c.moveTo(0,r*.9);
+  c.bezierCurveTo(r*.85,r*.5, r*.9,-r*.2, r*.5,-r*.55);
+  c.bezierCurveTo(r*.2,-r*.75, 0,-r*.6, 0,-r*.5);
+  c.bezierCurveTo(0,-r*.6, -r*.2,-r*.75, -r*.5,-r*.55);
+  c.bezierCurveTo(-r*.9,-r*.2, -r*.85,r*.5, 0,r*.9);
+  c.fill(); outline(c,LW);
+  // crease line
+  c.save(); c.globalAlpha=0.18; c.strokeStyle='#c05020'; c.lineWidth=LW*.7;
+  c.beginPath(); c.moveTo(0,-r*.5); c.quadraticCurveTo(r*.08,0,0,r*.9); c.stroke(); c.restore();
+  // leaf
+  c.fillStyle='#38a028';
+  c.beginPath(); c.ellipse(r*.1,-r*.7, r*.22,r*.12, 0.4,0,Math.PI*2); c.fill(); outline(c,LW*.55);
+  // stem
+  c.strokeStyle='#5a3010'; c.lineWidth=LW*.8; c.lineCap='round';
+  c.beginPath(); c.moveTo(0,-r*.6); c.lineTo(0,-r*.82); c.stroke();
+  shineCircle(c,r); eyes(c,r); smile(c,r); cheekBlush(c,r);
+}
+
+// 9 — Pineapple
+function drawPineapple(c, r) {
+  // body (oval)
+  c.fillStyle='#e8c030';
+  c.beginPath(); c.ellipse(0, r*.1, r*.7, r*.82,0,0,Math.PI*2); c.fill(); outline(c,LW);
+  // crosshatch skin
+  c.save(); c.globalAlpha=0.18; c.strokeStyle='#7a5000'; c.lineWidth=1.2;
+  for(let i=-3;i<=3;i++){ c.beginPath(); c.moveTo(i*r*.2,-r*.8); c.lineTo(i*r*.2+r*.15,r*.9); c.stroke(); }
+  for(let i=-3;i<=3;i++){ c.beginPath(); c.moveTo(-r*.8,i*r*.22); c.lineTo(r*.8,i*r*.22+r*.05); c.stroke(); }
+  c.restore();
+  // crown leaves
+  c.fillStyle='#30a020';
+  [[-r*.28,-r*.72],[-r*.1,-r*.9],[r*.12,-r*.88],[r*.3,-r*.7]].forEach(([lx,ly],i)=>{
+    c.save(); c.translate(lx,ly); c.rotate((i-1.5)*.45);
+    c.beginPath(); c.ellipse(0,0,r*.1,r*.3,0,0,Math.PI*2); c.fill(); outline(c,LW*.5);
+    c.restore();
+  });
+  shineCircle(c,r*.7); eyes(c,r*.7,r*.1); smile(c,r*.7,r*.1); cheekBlush(c,r*.7);
+}
+
+// 10 — Melon (honeydew)
+function drawMelon(c, r) {
+  c.fillStyle='#c0e060';
+  c.beginPath(); c.arc(0,0,r,0,Math.PI*2); c.fill(); outline(c,LW);
+  // stripes
+  c.save(); c.clip(); c.strokeStyle='#8eb030'; c.lineWidth=r*.14;
+  for(let i=0;i<5;i++){ c.save(); c.rotate(i*Math.PI/5+0.1); c.beginPath(); c.moveTo(0,-r*1.1); c.lineTo(0,r*1.1); c.stroke(); c.restore(); }
+  c.restore();
+  // nub
+  c.fillStyle='#8eb030';
+  c.beginPath(); c.arc(0, r*.85, r*.1,0,Math.PI*2); c.fill();
+  shineCircle(c,r); eyes(c,r); smile(c,r); cheekBlush(c,r);
+}
+
+// 11 — Watermelon
+function drawWatermelon(c, r) {
+  // outer green
+  c.fillStyle='#40a830';
+  c.beginPath(); c.arc(0,0,r,0,Math.PI*2); c.fill(); outline(c,LW);
+  // white rind ring
+  c.fillStyle='#e8f8e0';
+  c.beginPath(); c.arc(0,0,r*.88,0,Math.PI*2); c.fill();
+  // red flesh
+  c.fillStyle='#f03040';
+  c.beginPath(); c.arc(0,0,r*.78,0,Math.PI*2); c.fill();
+  // stripes on outer green
+  c.save();
+  c.beginPath(); c.arc(0,0,r,0,Math.PI*2); c.clip();
+  c.strokeStyle='#2a8820'; c.lineWidth=r*.08;
+  for(let i=0;i<5;i++){ c.save(); c.rotate(i*Math.PI*2/5); c.beginPath(); c.moveTo(0,-r*.88); c.lineTo(0,r*.88); c.stroke(); c.restore(); }
+  c.restore();
+  // seeds
+  c.fillStyle='#1a1a1a';
+  [[0,-r*.42],[r*.34,-r*.22],[-r*.34,-r*.22],[r*.38,r*.18],[-r*.38,r*.18],[r*.1,r*.44],[-r*.1,r*.44]].forEach(([sx,sy])=>{
+    c.save(); c.translate(sx,sy); c.rotate(Math.atan2(sy,sx)+Math.PI/2);
+    c.beginPath(); c.ellipse(0,0,r*.04,r*.08,0,0,Math.PI*2); c.fill();
+    c.restore();
+  });
+  shineCircle(c,r); eyes(c,r); smile(c,r); cheekBlush(c,r);
+}
+
+// ═══════════════════════════════════════════════
+//  PRE-RENDER FRUIT IMAGES
+// ═══════════════════════════════════════════════
+const fruitCaches = FRUITS.map((f,i)=>{
+  const sz = (f.r+12)*2;
+  const oc = document.createElement('canvas');
+  oc.width=oc.height=sz;
+  const ox=oc.getContext('2d');
+  ox.translate(sz/2, sz/2);
+  f.draw(ox, f.r);
+  return oc;
+});
+
+// Build guide
+const gldiv = document.getElementById('gl');
+FRUITS.forEach((f,i)=>{
+  const row=document.createElement('div'); row.className='guide-row';
+  const ic=document.createElement('canvas'); ic.width=ic.height=22;
+  const ix=ic.getContext('2d'); ix.translate(11,11); f.draw(ix,9);
+  row.appendChild(ic);
+  row.innerHTML+=`<span class="guide-name">${f.name}</span>`;
+  gldiv.appendChild(row);
+});
+
+// ═══════════════════════════════════════════════
+//  GAME GEOMETRY
+// ═══════════════════════════════════════════════
+const CW=360, CH=560;
+const DROP_Y=55;
+const DANGER_Y=DROP_Y+10;
+const GLASS_TOP_W=298, GLASS_BOT_W=238;
+const GLX = (CW-GLASS_TOP_W)/2;
+const GRX = GLX+GLASS_TOP_W;
+const GTY = DROP_Y+14;
+const GBY = CH-22;
+const GH  = GBY-GTY;
+const WT  = 17;
+
+function gxAtY(y){
+  const t=Math.max(0,Math.min(1,(y-GTY)/GH));
+  const hw=GLASS_TOP_W/2+(GLASS_BOT_W/2-GLASS_TOP_W/2)*t;
+  return{l:CW/2-hw, r:CW/2+hw};
+}
+
+const gc=document.getElementById('gc'); gc.width=CW; gc.height=CH;
+const ctx=gc.getContext('2d');
+const nc=document.getElementById('nc');
+const nctx=nc.getContext('2d');
+
+// ═══════════════════════════════════════════════
+//  STATE
+// ═══════════════════════════════════════════════
+let engine,world,runner,bodies=[],score=0,best=+(localStorage.getItem('mdB')||0);
+let curFI=0,nextFI=0,mouseX=CW/2,gameActive=false,gameOver=false,cooldown=false;
+let mergeQ=[],parts=[],flashTmr=null;
+document.getElementById('bv').textContent=best;
+
+// ═══════════════════════════════════════════════
+//  PHYSICS
+// ═══════════════════════════════════════════════
+function buildWalls(){
+  const S=24,walls=[];
+  for(let i=0;i<S;i++){
+    const y0=GTY+GH/S*i, y1=GTY+GH/S*(i+1), my=(y0+y1)/2, sh=y1-y0+2;
+    const l0=gxAtY(y0).l, l1=gxAtY(y1).l, r0=gxAtY(y0).r, r1=gxAtY(y1).r;
+    walls.push(Matter.Bodies.rectangle((l0+l1)/2-WT/2,my,WT,sh+2,{isStatic:true,friction:.3,restitution:.55,label:'w',angle:Math.atan2(l1-l0,sh)}));
+    walls.push(Matter.Bodies.rectangle((r0+r1)/2+WT/2,my,WT,sh+2,{isStatic:true,friction:.3,restitution:.55,label:'w',angle:Math.atan2(r0-r1,sh)}));
+  }
+  walls.push(Matter.Bodies.rectangle(CW/2,GBY+WT/2,GLASS_BOT_W+WT*2,WT,{isStatic:true,friction:.4,restitution:.55,label:'w'}));
+  return walls;
+}
+
+function initPhysics(){
+  if(runner) Matter.Runner.stop(runner);
+  engine=Matter.Engine.create({gravity:{y:1.5}});
+  world=engine.world; runner=Matter.Runner.create();
+  Matter.Composite.add(world,buildWalls());
+  Matter.Events.on(engine,'collisionStart',onColl);
+  Matter.Runner.run(runner,engine);
+}
+
+function onColl(ev){
+  ev.pairs.forEach(p=>{
+    const a=fb(p.bodyA),b=fb(p.bodyB);
+    if(!a||!b||a.merged||b.merged||a.fi!==b.fi||a.fi>=FRUITS.length-1) return;
+    a.merged=b.merged=true;
+    const mx=(a.body.position.x+b.body.position.x)/2, my=(a.body.position.y+b.body.position.y)/2;
+    mergeQ.push({x:mx,y:my,fi:a.fi+1,pts:FRUITS[a.fi+1].pts});
+  });
+}
+function fb(mb){return bodies.find(b=>b.body===mb&&!b.merged);}
+
+function spawnFruit(x,y,fi,vy=3){
+  const body=Matter.Bodies.circle(x,y,FRUITS[fi].r,{restitution:.58,friction:.3,frictionAir:.007,density:.0018,label:'f'});
+  Matter.Body.setVelocity(body,{x:0,y:vy});
+  Matter.Composite.add(world,body);
+  bodies.push({body,fi,merged:false});
+}
+
+// ═══════════════════════════════════════════════
+//  PARTICLES
+// ═══════════════════════════════════════════════
+function burst(x,y,fi){
+  const colors=['#fff','#ffdd44','#ff9944','#44ddff'];
+  for(let i=0;i<14;i++){
+    const a=Math.random()*Math.PI*2, s=3+Math.random()*6;
+    parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,r:3+Math.random()*5,a:1,c:colors[i%colors.length]});
+  }
+}
+
+// ═══════════════════════════════════════════════
+//  GAME
+// ═══════════════════════════════════════════════
+function startGame(){
+  document.getElementById('sov').style.display='none';
+  document.getElementById('gov').style.display='none';
+  bodies=[]; mergeQ=[]; parts=[]; score=0;
+  gameOver=false; gameActive=true; cooldown=false;
+  setScore(0); initPhysics();
+  curFI=rfi(); nextFI=rfi(); drawNext();
+  requestAnimationFrame(loop);
+}
+function rfi(){return Math.floor(Math.random()*5);}
+
+function loop(){
+  if(!gameActive) return;
+  if(mergeQ.length){
+    bodies.filter(b=>b.merged).forEach(b=>Matter.Composite.remove(world,b.body));
+    bodies=bodies.filter(b=>!b.merged);
+    mergeQ.forEach(m=>{
+      spawnFruit(m.x,Math.min(m.y,GBY-FRUITS[m.fi].r-5),m.fi,-3);
+      addScore(m.pts); burst(m.x,m.y,m.fi); flashSc(m.x,m.y,'+'+m.pts);
+    });
+    mergeQ=[];
+  }
+  parts=parts.filter(p=>p.a>.04);
+  parts.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.vy+=.2;p.a-=.03;p.r*=.97;});
+  checkGO(); render();
+  requestAnimationFrame(loop);
+}
+
+function checkGO(){
+  if(gameOver) return;
+  for(const b of bodies){
+    if(b.merged) continue;
+    if(b.body.position.y-FRUITS[b.fi].r<DANGER_Y && Math.hypot(b.body.velocity.x,b.body.velocity.y)<0.6){endGame();return;}
+  }
+}
+function endGame(){
+  gameOver=true; gameActive=false;
+  if(score>best){best=score;localStorage.setItem('mdB',best);}
+  document.getElementById('bv').textContent=best;
+  document.getElementById('fsc').textContent=score;
+  setTimeout(()=>document.getElementById('gov').style.display='flex',700);
+}
+
+// ═══════════════════════════════════════════════
+//  RENDER
+// ═══════════════════════════════════════════════
+function render(){
+  ctx.clearRect(0,0,CW,CH);
+
+  // BG
+  ctx.fillStyle='#f5f0e8'; ctx.fillRect(0,0,CW,CH);
+
+  // Drop zone subtle tint
+  ctx.fillStyle='rgba(230,225,215,0.5)'; ctx.fillRect(0,0,CW,GTY);
+
+  // Danger line
+  ctx.save(); ctx.strokeStyle='rgba(200,60,40,0.2)'; ctx.lineWidth=1.5; ctx.setLineDash([6,5]);
+  ctx.beginPath(); ctx.moveTo(gxAtY(DANGER_Y).l,DANGER_Y); ctx.lineTo(gxAtY(DANGER_Y).r,DANGER_Y); ctx.stroke();
+  ctx.setLineDash([]); ctx.restore();
+
+  // Drop guide
+  if(!gameOver){
+    const dx=clampDrop(curFI);
+    ctx.save(); ctx.strokeStyle='rgba(0,0,0,0.08)'; ctx.lineWidth=1.2; ctx.setLineDash([4,5]);
+    ctx.beginPath(); ctx.moveTo(dx,DROP_Y); ctx.lineTo(dx,GBY); ctx.stroke(); ctx.setLineDash([]); ctx.restore();
+    drawFruit(ctx,dx,DROP_Y,curFI,0.45);
+  }
+
+  // Particles
+  parts.forEach(p=>{
+    ctx.save(); ctx.globalAlpha=p.a; ctx.fillStyle=p.c;
+    ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill(); ctx.restore();
+  });
+
+  // Fruits
+  bodies.forEach(b=>{if(!b.merged) drawFruit(ctx,b.body.position.x,b.body.position.y,b.fi,1,b.body.angle);});
+
+  // Glass on top
+  drawGlass();
+}
+
+function drawFruit(c,x,y,fi,alpha,angle=0){
+  const f=FRUITS[fi], img=fruitCaches[fi], sz=(f.r+12)*2;
+  c.save(); c.globalAlpha=alpha; c.translate(x,y);
+  if(angle) c.rotate(angle);
+  if(alpha>.7){c.shadowColor='rgba(0,0,0,0.18)';c.shadowBlur=10;c.shadowOffsetY=4;}
+  c.drawImage(img,-sz/2,-sz/2,sz,sz);
+  c.restore();
+}
+
+function drawNext(){
+  nctx.clearRect(0,0,92,92);
+  const f=FRUITS[nextFI], img=fruitCaches[nextFI], sz=(f.r+12)*2;
+  const s=Math.min(80/sz,1); const dz=sz*s;
+  nctx.drawImage(img,(92-dz)/2,(92-dz)/2,dz,dz);
+}
+
+function drawGlass(){
+  const tl={x:GLX,y:GTY}, tr={x:GRX,y:GTY};
+  const bl={x:gxAtY(GBY).l,y:GBY}, br={x:gxAtY(GBY).r,y:GBY};
+  ctx.save();
+
+  // Mask left
+  ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(tl.x,0); ctx.lineTo(bl.x,GBY+WT+20); ctx.lineTo(0,GBY+WT+20); ctx.closePath();
+  ctx.fillStyle='#f5f0e8'; ctx.fill();
+  // Mask right
+  ctx.beginPath(); ctx.moveTo(CW,0); ctx.lineTo(tr.x,0); ctx.lineTo(br.x,GBY+WT+20); ctx.lineTo(CW,GBY+WT+20); ctx.closePath();
+  ctx.fillStyle='#f5f0e8'; ctx.fill();
+  // Mask below
+  ctx.beginPath(); ctx.rect(bl.x-1,GBY,br.x-bl.x+2,CH); ctx.fillStyle='#f5f0e8'; ctx.fill();
+
+  // Left wall
+  ctx.beginPath();
+  ctx.moveTo(tl.x-WT,GTY); ctx.lineTo(tl.x,GTY); ctx.lineTo(bl.x,GBY); ctx.lineTo(bl.x-WT,GBY); ctx.closePath();
+  const lg1=ctx.createLinearGradient(tl.x-WT,0,tl.x+8,0);
+  lg1.addColorStop(0,'rgba(160,140,110,0.95)'); lg1.addColorStop(.45,'rgba(220,205,175,0.9)'); lg1.addColorStop(1,'rgba(250,245,235,0.55)');
+  ctx.fillStyle=lg1; ctx.fill();
+  ctx.strokeStyle='rgba(160,140,110,0.6)'; ctx.lineWidth=1.5;
+  ctx.beginPath(); ctx.moveTo(tl.x-WT,GTY); ctx.lineTo(bl.x-WT,GBY); ctx.stroke();
+  // Left inner shine
+  ctx.strokeStyle='rgba(255,255,255,0.6)'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.moveTo(tl.x-1,GTY); ctx.lineTo(bl.x-1,GBY); ctx.stroke();
+
+  // Right wall
+  ctx.beginPath();
+  ctx.moveTo(tr.x,GTY); ctx.lineTo(tr.x+WT,GTY); ctx.lineTo(br.x+WT,GBY); ctx.lineTo(br.x,GBY); ctx.closePath();
+  const lg2=ctx.createLinearGradient(tr.x-8,0,tr.x+WT,0);
+  lg2.addColorStop(0,'rgba(250,245,235,0.55)'); lg2.addColorStop(.55,'rgba(218,202,170,0.9)'); lg2.addColorStop(1,'rgba(158,138,108,0.95)');
+  ctx.fillStyle=lg2; ctx.fill();
+  ctx.strokeStyle='rgba(158,138,108,0.6)'; ctx.lineWidth=1.5;
+  ctx.beginPath(); ctx.moveTo(tr.x+WT,GTY); ctx.lineTo(br.x+WT,GBY); ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,255,0.55)'; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.moveTo(tr.x+1,GTY); ctx.lineTo(br.x+1,GBY); ctx.stroke();
+
+  // Floor
+  ctx.beginPath();
+  ctx.moveTo(bl.x-WT,GBY); ctx.lineTo(br.x+WT,GBY); ctx.lineTo(br.x+WT,GBY+WT+8); ctx.lineTo(bl.x-WT,GBY+WT+8); ctx.closePath();
+  const fg=ctx.createLinearGradient(0,GBY,0,GBY+WT+8);
+  fg.addColorStop(0,'rgba(195,175,140,0.98)'); fg.addColorStop(1,'rgba(160,140,110,0.95)');
+  ctx.fillStyle=fg; ctx.fill();
+  ctx.strokeStyle='rgba(255,255,255,0.45)'; ctx.lineWidth=1.8;
+  ctx.beginPath(); ctx.moveTo(bl.x-WT,GBY); ctx.lineTo(br.x+WT,GBY); ctx.stroke();
+
+  // Inner glass sheen
+  ctx.save(); ctx.globalAlpha=0.14;
+  ctx.beginPath(); ctx.moveTo(tl.x+14,GTY+8); ctx.lineTo(tl.x+9,GTY+8); ctx.lineTo(bl.x+9,GBY-14); ctx.lineTo(bl.x+14,GBY-14); ctx.closePath();
+  ctx.fillStyle='#fff'; ctx.fill();
+  ctx.restore();
+
+  // Top rim
+  ctx.strokeStyle='rgba(200,185,155,0.7)'; ctx.lineWidth=2.5;
+  ctx.beginPath(); ctx.moveTo(tl.x-WT,GTY); ctx.lineTo(tr.x+WT,GTY); ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,255,0.55)'; ctx.lineWidth=1.5;
+  ctx.beginPath(); ctx.moveTo(tl.x-WT,GTY-1); ctx.lineTo(tr.x+WT,GTY-1); ctx.stroke();
+
+  ctx.restore();
+}
+
+// ═══════════════════════════════════════════════
+//  INPUT
+// ═══════════════════════════════════════════════
+function clampDrop(fi){
+  const r=FRUITS[fi].r;
+  return Math.max(GLX+r+4, Math.min(GRX-r-4, mouseX));
+}
+gc.addEventListener('mousemove',e=>{const rc=gc.getBoundingClientRect();mouseX=(e.clientX-rc.left)*(CW/rc.width);});
+gc.addEventListener('click',e=>{
+  if(!gameActive||gameOver||cooldown)return;
+  const rc=gc.getBoundingClientRect(); mouseX=(e.clientX-rc.left)*(CW/rc.width); drop();
+});
+gc.addEventListener('touchmove',e=>{e.preventDefault();const rc=gc.getBoundingClientRect();mouseX=(e.touches[0].clientX-rc.left)*(CW/rc.width);},{passive:false});
+gc.addEventListener('touchend',e=>{
+  if(!gameActive||gameOver||cooldown)return;
+  const rc=gc.getBoundingClientRect(); mouseX=(e.changedTouches[0].clientX-rc.left)*(CW/rc.width); drop();
+});
+
+function drop(){
+  const x=clampDrop(curFI);
+  spawnFruit(x,DROP_Y-4,curFI,3);
+  curFI=nextFI; nextFI=rfi(); drawNext();
+  cooldown=true; setTimeout(()=>cooldown=false,480);
+}
+
+// ═══════════════════════════════════════════════
+//  SCORE
+// ═══════════════════════════════════════════════
+function addScore(pts){score+=pts;setScore(pts);}
+function setScore(bump){
+  document.getElementById('sv').textContent=score;
+  if(bump>0){const el=document.getElementById('sv');el.style.transform='scale(1.3)';el.style.transition='transform .15s';setTimeout(()=>el.style.transform='',200);}
+}
+function flashSc(x,y,txt){
+  const fl=document.getElementById('flash');
+  const rc=gc.getBoundingClientRect(), cr=document.getElementById('container').getBoundingClientRect();
+  fl.textContent=txt;
+  fl.style.left=(rc.left+x*(rc.width/CW)-cr.left-14)+'px';
+  fl.style.top=(rc.top+y*(rc.height/CH)-cr.top-14)+'px';
+  fl.style.opacity='1';
+  if(flashTmr)clearTimeout(flashTmr);
+  flashTmr=setTimeout(()=>fl.style.opacity='0',700);
+}
+</script>
+</body>
+</html>
